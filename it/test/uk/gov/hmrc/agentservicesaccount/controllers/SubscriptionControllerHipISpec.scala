@@ -134,7 +134,6 @@ with AgentAuthStubs:
       response.body[String] should include("Postcode is required for subscription requests in UK")
       repository.coll.find().headOption().futureValue shouldBe None
 
-//  TODO: 12392 FIX
   "return 200 for SA regime" in :
     isLoggedInAsASAgent(testArn)
 
@@ -296,12 +295,12 @@ with AgentAuthStubs:
       givenEs3CallSucceeds(testGroupId)(CT)
       givenGetMappingsCallSucceeds(testArn, PAYE)(testAgentReference)
 
-      val response = get(s"/subscription-info?regimes=${SA.toString}&regimes=${CT.toString}&regimes=${PAYE.toString}")
+      val response = get(s"/subscription-info?regimes=${SA.toString}&regimes=${CT.toString}&regimes=${PAYE.toString}&regimes=${STT.toString}")
 
       response.status shouldBe 200
       val result = response.json.as[Seq[SubscriptionInfo]]
 
-      result should have size 3
+      result should have size 4
 
       val sa = result.find(_.regime == SA).value
       sa.subscriptionStatus shouldBe SubscriptionStatus.SubscriptionInProgress
@@ -314,6 +313,10 @@ with AgentAuthStubs:
       val paye = result.find(_.regime == PAYE).value
       paye.subscriptionStatus shouldBe SubscriptionStatus.SubscriptionMapped
       paye.creationDate shouldBe None
+
+      val stt = result.find(_.regime == STT).value
+      stt.subscriptionStatus shouldBe SubscriptionStatus.NotSubscribed
+      stt.creationDate shouldBe None
 
   "POST /robotics/callback" should:
     "return 204 when a work item is successfully updated with the new agentReference from a successful callback" in:

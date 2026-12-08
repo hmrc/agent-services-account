@@ -46,6 +46,7 @@ import uk.gov.hmrc.agentservicesaccount.repositories.SubscriptionWorkItemReposit
 import uk.gov.hmrc.agentservicesaccount.utils.RequestSupport
 import uk.gov.hmrc.http.UpstreamErrorResponse
 import uk.gov.hmrc.mongo.workitem.ProcessingStatus.PermanentlyFailed
+import uk.gov.hmrc.mongo.workitem.WorkItem
 
 @Singleton
 class SubscriptionService @Inject() (
@@ -231,45 +232,54 @@ extends RequestAwareLogging:
         }
     }
 
+  // Check priority as follows:
+  // 1 - Return status of an in progress work item if the regime supports async subscription
+  // 2 - Return whether the groupId owns the enrolment already
+  // 3 - Return whether there is a mapping present if the regime supports mapping
+  // 4 - Return that there is a failed subscription if the regime supports async subscription and the work item is permanently failed
+  // 5 - Return not subscribed
   def getSubscriptionInfo(
     arn: Arn,
     groupId: GroupId,
     regimes: Seq[AgentRegime]
   )(using requestHeader: RequestHeader): Future[Seq[SubscriptionInfo]] = Future.sequence(regimes.map { regime =>
-    subscriptionWorkItemRepository.findByArnAndRegime(arn, regime).flatMap {
-      case Some(workItem) if workItem.status != PermanentlyFailed =>
-        Future.successful(
-          SubscriptionInfo(
-            regime = regime,
-            subscriptionStatus = SubscriptionStatus.fromProcessingStatus(workItem.status),
-            creationDate = Some(workItem.receivedAt)
-          )
+    for {
+      optWorkItem <- // Any work item for a regime that supports async subscription will be returned here
+        if regime.isInstanceOf[AsyncSubscription] then
+          subscriptionWorkItemRepository.findByArnAndRegime(arn, regime)
+        else Future.successful(None)
+      workItemInProgress = optWorkItem.exists(_.status != PermanentlyFailed)
+      groupIdOwnsEnrolment <- // Only checked if prior check returned nothing
+        if !workItemInProgress then
+          enrolmentStoreProxyConnector.queryEnrolmentsAllocatedToGroup(groupId).map(_.exists(e => e.service == regime.enrolmentKey && e.state == "Activated"))
+        else Future.successful(false)
+      mappingExistsIfSupported <- // Only checked if prior check returned nothing
+        if !workItemInProgress && !groupIdOwnsEnrolment && regime.isInstanceOf[HasMapping] then
+          agentMappingConnector.getMappings(arn, regime).map(_.nonEmpty)
+        else Future.successful(false)
+    } yield optWorkItem match {
+      case Some(workItem) if workItemInProgress =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = SubscriptionStatus.fromProcessingStatus(workItem.status),
+          creationDate = Some(workItem.receivedAt)
         )
-      case optWorkItem =>
-        enrolmentStoreProxyConnector.queryEnrolmentsAllocatedToGroup(groupId).flatMap {
-          case enrolments if enrolments.exists(e => e.service == regime.enrolmentKey && e.state == "Activated") =>
-            Future.successful(
-              SubscriptionInfo(
-                regime = regime,
-                subscriptionStatus = SubscriptionOnAgency
-              )
-            )
-          case _ =>
-            agentMappingConnector.getMappings(arn, regime).map {
-              case mappings if mappings.nonEmpty =>
-                SubscriptionInfo(
-                  regime = regime,
-                  subscriptionStatus = SubscriptionMapped
-                )
-              case _ =>
-                SubscriptionInfo(
-                  regime = regime,
-                  subscriptionStatus =
-                    optWorkItem.fold[SubscriptionStatus](NotSubscribed)(workItem => SubscriptionStatus.fromProcessingStatus(workItem.status)),
-                  creationDate = optWorkItem.map(_.receivedAt)
-                )
-            }
-        }
+      case _ if groupIdOwnsEnrolment =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = SubscriptionOnAgency
+        )
+      case _ if mappingExistsIfSupported =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = SubscriptionMapped
+        )
+      case _ =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = optWorkItem.fold[SubscriptionStatus](NotSubscribed)(workItem => SubscriptionStatus.fromProcessingStatus(workItem.status)),
+          creationDate = optWorkItem.map(_.receivedAt)
+        )
     }
   })
 
