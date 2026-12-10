@@ -29,9 +29,11 @@ import play.api.mvc.RequestHeader
 import play.api.test.FakeRequest
 import uk.gov.hmrc.agentmtdidentifiers.model.Arn
 import uk.gov.hmrc.agentservicesaccount.config.AppConfig
-import uk.gov.hmrc.agentservicesaccount.connectors.AgentMappingConnector
 import uk.gov.hmrc.agentservicesaccount.connectors.AgentEpayeRegistrationConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.AgentMappingConnector
 import uk.gov.hmrc.agentservicesaccount.connectors.EnrolmentStoreProxyConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.HipConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.TaxEnrolmentsConnector
 import uk.gov.hmrc.agentservicesaccount.mocks.MockSubscriptionAuditService
 import uk.gov.hmrc.agentservicesaccount.mocks.MockSubscriptionEmailService
 import uk.gov.hmrc.agentservicesaccount.models.CredId
@@ -153,6 +155,8 @@ with BeforeAndAfterEach {
   val appConfig = mock[AppConfig]
   val espConnector = mock[EnrolmentStoreProxyConnector]
   val agentMappingConnector = mock[AgentMappingConnector]
+  val taxEnrolmentsConnector = mock[TaxEnrolmentsConnector]
+  val hipConnector = mock[HipConnector]
 
   val raceRepository = new RaceSubscriptionWorkItemRepository
   val service =
@@ -160,7 +164,9 @@ with BeforeAndAfterEach {
       connector,
       repository,
       espConnector,
+      taxEnrolmentsConnector,
       agentMappingConnector,
+      hipConnector,
       mockSubscriptionAuditService,
       mockSubscriptionEmailService,
       agentEntityTypeService,
@@ -172,7 +178,9 @@ with BeforeAndAfterEach {
       connector,
       raceRepository,
       espConnector,
+      taxEnrolmentsConnector,
       agentMappingConnector,
+      hipConnector,
       mockSubscriptionAuditService,
       mockSubscriptionEmailService,
       agentEntityTypeService,

@@ -46,6 +46,14 @@ extends UnitSpec:
   )
 
   val testAgentReference = AgentReference("AB1234")
+  val testSttSubscriptionRequest = SttSubscriptionRequest(
+    agentName = testAgentName,
+    contactName = testContactName,
+    phoneNumber = Some(testPhoneNumber),
+    emailAddress = Some(testEmail),
+    address = testUkAddress,
+    isWelsh = false
+  )
   val testPayeSubscriptionRequest = PayeSubscriptionRequest(
     agentName = testAgentName,
     contactName = testContactName,
@@ -115,8 +123,27 @@ extends UnitSpec:
     "isAbroad" -> true,
     "isWelsh" -> false
   )
+  val testSttJson: JsObject = Json.obj(
+    "agentName" -> testAgentName,
+    "contactName" -> testContactName,
+    "phoneNumber" -> testPhoneNumber,
+    "emailAddress" -> testEmail,
+    "address" -> Json.obj(
+      "line1" -> "Line 1",
+      "line2" -> "Line 2",
+      "line3" -> "Line 3",
+      "line4" -> "Line 4",
+      "postCode" -> testPostCode
+    ),
+    "isWelsh" -> false
+  )
 
   "SubscriptionRequest" should:
+    "serialize to JSON correctly for STT" in:
+      val json = Json.toJson[SubscriptionRequest](testSttSubscriptionRequest)
+
+      json shouldBe testSttJson
+
     "serialize to JSON correctly for PAYE" in:
       val json = Json.toJson[SubscriptionRequest](testPayeSubscriptionRequest)
 
@@ -131,6 +158,11 @@ extends UnitSpec:
       val json = Json.toJson[SubscriptionRequest](testCtSubscriptionRequest)
 
       json shouldBe testCtJson
+
+    "deserialize from JSON correctly for STT" in:
+      val result = Json.fromJson[SubscriptionRequest](testSttJson)(using SubscriptionRequest.reads(STT))
+
+      result shouldBe JsSuccess(testSttSubscriptionRequest)
 
     "deserialize from JSON correctly for PAYE" in:
       val result = Json.fromJson[SubscriptionRequest](testPayeJson)(using SubscriptionRequest.reads(PAYE))

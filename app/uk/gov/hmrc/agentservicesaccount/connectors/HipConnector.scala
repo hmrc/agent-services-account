@@ -38,6 +38,8 @@ import uk.gov.hmrc.agentservicesaccount.models.HipAgentSubscriptionResponse
 import uk.gov.hmrc.agentservicesaccount.models.HipAmendPayload
 import uk.gov.hmrc.agentservicesaccount.models.HipAmendResponse
 import uk.gov.hmrc.agentservicesaccount.models.HipAmendPayload.given
+import uk.gov.hmrc.agentservicesaccount.models.subscription.AgentReference
+import uk.gov.hmrc.agentservicesaccount.models.subscription.SttSubscriptionRequest
 import uk.gov.hmrc.agentservicesaccount.services.CacheProvider
 import uk.gov.hmrc.agentservicesaccount.utils.RequestAwareLogging
 import uk.gov.hmrc.agentservicesaccount.utils.RequestSupport.given
@@ -66,11 +68,13 @@ class HipConnector @Inject() (
   override val actorSystem: ActorSystem
 )(using ec: ExecutionContext)
 extends BaseConnector
-with RequestAwareLogging {
+with RequestAwareLogging:
 
   private val baseUrl = appConfig.hipBaseUrl
   private val authToken = appConfig.hipAuthToken
-  private val originatingSystem = "MDTP-ASA"
+  private val originatingSystemAsa = "MDTP-ASA"
+  private val originatingSystemMdtp = "MDTP"
+  private val originatingSystemStt = "MDTP-STC"
   private val transmittingSystem = "HIP"
 
   def getAgentRecord(arn: Arn)(using request: RequestHeader): Future[AgentDetailsResponse] = {
@@ -90,12 +94,12 @@ with RequestAwareLogging {
     retryFor[HipAgentSubscriptionResponse](s"HIP get $url")(retryCondition) {
       httpV2
         .get(url)
-        .setHeader(hipHeaders()*)
+        .setHeader(hipHeaders(originatingSystemAsa)*)
         .executeAndDeserialise[HipAgentSubscriptionResponse]
     }
   }
 
-  private def hipHeaders(originatingSystem: String = originatingSystem)(using request: RequestHeader): Seq[(String, String)] = {
+  private def hipHeaders(originatingSystem: String)(using request: RequestHeader): Seq[(String, String)] = {
     CommonHeaders() ++ Seq(
       "Authorization" -> s"Basic $authToken",
       "correlationid" -> UUID.randomUUID().toString,
@@ -114,7 +118,7 @@ with RequestAwareLogging {
       httpV2
         .put(url)
         .withBody(Json.toJson(payload))
-        .setHeader(hipHeaders()*)
+        .setHeader(hipHeaders(originatingSystemAsa)*)
         .executeAndDeserialise[HipAmendResponse]
     }.flatMap { response =>
       agentCacheProvider.agentDetailsCache.delete(key = arn.value)
@@ -129,7 +133,8 @@ with RequestAwareLogging {
         GetRegistrationResponse(
           isAnIndividual = (innerJson \ "isAnIndividual").as[Boolean],
           organisation = (innerJson \ "organisation" \ "organisationType").asOpt[String]
-            .map(ot => GetRegistrationOrganisation(Some(ot)))
+            .map(ot => GetRegistrationOrganisation(Some(ot))),
+          safeId = (innerJson \ "safeId").as[String]
         )
       )
     case _ => None
@@ -139,7 +144,7 @@ with RequestAwareLogging {
     val url: URL = url"$baseUrl/etmp/RESTAdapter/registration/UTR/${utr.value}"
     httpV2
       .post(url)
-      .setHeader(hipHeaders(originatingSystem = "MDTP")*)
+      .setHeader(hipHeaders(originatingSystem = originatingSystemMdtp)*)
       .withBody(Json.toJson(GetRegistrationRequest()))
       .execute[HttpResponse]
       .map { response =>
@@ -162,4 +167,17 @@ with RequestAwareLogging {
       .contains("002")
   }
 
-}
+  def subscribeToStt(
+    safeId: String,
+    subscriptionRequest: SttSubscriptionRequest
+  )(implicit rh: RequestHeader): Future[AgentReference] =
+    val url = s"$baseUrl/etmp/RESTAdapter/stc/subscription/$safeId"
+    httpV2
+      .post(url"$url")
+      .setHeader(hipHeaders(originatingSystemStt)*)
+      .withBody(Json.toJson(subscriptionRequest)(using SttSubscriptionRequest.hipWrites))
+      .execute[HttpResponse]
+      .map: response =>
+        response.status match
+          case CREATED => (response.json \ "success" \ "stcId").as[AgentReference]
+          case status => throw UpstreamErrorResponse(s"Failed to create STT subscription in ETMP for safeId: $safeId, reason: ${response.body}", status)

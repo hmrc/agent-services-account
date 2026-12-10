@@ -17,19 +17,25 @@
 package uk.gov.hmrc.agentservicesaccount.controllers
 
 import org.scalatest.OptionValues.*
+import play.api.http.Status.INTERNAL_SERVER_ERROR
 import play.api.libs.json.Json
 import play.api.libs.ws.WSBodyReadables.readableAsString
-import uk.gov.hmrc.agentmtdidentifiers.model.{Arn, Utr}
+import uk.gov.hmrc.agentmtdidentifiers.model.Arn
+import uk.gov.hmrc.agentmtdidentifiers.model.Utr
 import uk.gov.hmrc.agentservicesaccount.models.CredId
+import uk.gov.hmrc.agentservicesaccount.models.EspKnownFact
 import uk.gov.hmrc.agentservicesaccount.models.subscription.*
 import uk.gov.hmrc.agentservicesaccount.models.subscription.AgentRegime.*
-import uk.gov.hmrc.agentservicesaccount.models.subscription.CallbackStatus.{CallbackFailure, CallbackSuccess}
+import uk.gov.hmrc.agentservicesaccount.models.subscription.CallbackStatus.CallbackFailure
+import uk.gov.hmrc.agentservicesaccount.models.subscription.CallbackStatus.CallbackSuccess
 import uk.gov.hmrc.agentservicesaccount.models.subscription.Operation.CREATE
-import uk.gov.hmrc.agentservicesaccount.models.subscription.TargetSystem.{CESA, COTAX}
+import uk.gov.hmrc.agentservicesaccount.models.subscription.TargetSystem.CESA
+import uk.gov.hmrc.agentservicesaccount.models.subscription.TargetSystem.COTAX
 import uk.gov.hmrc.agentservicesaccount.repositories.SubscriptionWorkItemRepository
 import uk.gov.hmrc.agentservicesaccount.stubs.*
 import uk.gov.hmrc.agentservicesaccount.utils.ComponentSpecHelper
-import uk.gov.hmrc.mongo.workitem.ProcessingStatus.{Deferred, PermanentlyFailed}
+import uk.gov.hmrc.mongo.workitem.ProcessingStatus.Deferred
+import uk.gov.hmrc.mongo.workitem.ProcessingStatus.PermanentlyFailed
 
 import java.util.UUID
 
@@ -38,6 +44,7 @@ extends ComponentSpecHelper
 with AgentEpayeRegistrationStubs
 with AgentMappingStubs
 with EnrolmentStoreProxyStubs
+with TaxEnrolmentsStubs
 with HipStubs
 with DesStubs
 with AgentAuthStubs:
@@ -96,7 +103,112 @@ with AgentAuthStubs:
     isAbroad = false,
     isWelsh = false
   )
+  private val sttRequest = SttSubscriptionRequest(
+    agentName = testAgentName,
+    contactName = testContactName,
+    phoneNumber = Some(testPhoneNumber),
+    emailAddress = Some(testEmail),
+    address = testAddress,
+    isWelsh = false
+  )
+  private val stcId = AgentReference("XASTC0123456789")
+  private val sttEnrolmentKey = s"HMRC-STT-AGENT~STTID~${stcId.value}"
+  private val sttKnownFacts = Seq(EspKnownFact("AgentReferenceNumber", testArn.value))
+  private val expectedStcBody = Json.obj(
+    "contactName" -> testContactName,
+    "addressLine1" -> "Line 1",
+    "addressLine2" -> "Line 2",
+    "addressLine3" -> "Line 3",
+    "postcode" -> testPostCode,
+    "countryCode" -> "GB",
+    "telephoneNumber" -> testPhoneNumber,
+    "email" -> testEmail
+  )
+
+  private def givenSttRegistration(): Unit =
+    givenEs3CallSucceeds(testGroupId)()
+    givenHIPGetAgentRecordSuspendedAgent(testArn, s""""${testUtr.value}"""")
+    givenHipGetRegistrationData(testUtr, isIndividual = true)
+
   "POST /subscription-request/:regime" should:
+    "create an STT subscription and allocate its enrolment synchronously without a work item" in:
+      isLoggedInAsASAgent(testArn)
+      givenSttRegistration()
+      givenHipStcCreateSucceeds(
+        testSafeId,
+        stcId,
+        expectedStcBody
+      )
+      givenEs6Call(sttEnrolmentKey, sttKnownFacts)
+      givenEs8Call(
+        testGroupId,
+        sttEnrolmentKey,
+        sttKnownFacts,
+        testCredId
+      )
+
+      val response = post(s"/subscription-request/$STT")(sttRequest)
+
+      response.status shouldBe 200
+      verifyHipStcCreate(testSafeId)
+      verifyEs6Call(sttEnrolmentKey)
+      verifyEs8Call(testGroupId, sttEnrolmentKey)
+      repository.coll.find().headOption().futureValue shouldBe None
+
+    "return 409 for an already activated STT enrolment without calling HIP" in:
+      isLoggedInAsASAgent(testArn)
+      givenEs3CallSucceeds(testGroupId)(STT)
+
+      val response = post(s"/subscription-request/$STT")(sttRequest)
+
+      response.status shouldBe 409
+      verifyNoHipCalls()
+
+    "return an error without creating an STT subscription when HIP finds no registration" in:
+      isLoggedInAsASAgent(testArn)
+      givenEs3CallSucceeds(testGroupId)()
+      givenHIPGetAgentRecordSuspendedAgent(testArn, s""""${testUtr.value}"""")
+      givenHipGetRegistrationNotFound(testUtr)
+
+      val response = post(s"/subscription-request/$STT")(sttRequest)
+
+      response.status shouldBe 500
+      verifyHipGetRegistrationData(testUtr)
+      verifyNoHipStcCreateCalls()
+
+    "return an error without writing known facts when HIP subscription creation fails" in:
+      isLoggedInAsASAgent(testArn)
+      givenSttRegistration()
+      givenHipStcCreateFails(testSafeId, INTERNAL_SERVER_ERROR)
+
+      val response = post(s"/subscription-request/$STT")(sttRequest)
+
+      response.status shouldBe INTERNAL_SERVER_ERROR
+      verifyHipStcCreate(testSafeId)
+      verifyNoTaxEnrolmentsCalls()
+      repository.coll.find().headOption().futureValue shouldBe None
+
+    "return an error without allocating an STT enrolment when known-facts creation fails" in:
+      isLoggedInAsASAgent(testArn)
+      givenSttRegistration()
+      givenHipStcCreateSucceeds(
+        testSafeId,
+        stcId,
+        expectedStcBody
+      )
+      givenEs6Call(
+        sttEnrolmentKey,
+        sttKnownFacts,
+        status = INTERNAL_SERVER_ERROR
+      )
+
+      val response = post(s"/subscription-request/$STT")(sttRequest)
+
+      response.status shouldBe INTERNAL_SERVER_ERROR
+      verifyEs6Call(sttEnrolmentKey)
+      verifyNoEs8Calls()
+      repository.coll.find().headOption().futureValue shouldBe None
+
     "return 200 after successfully calling OPRA and creating a new work item for PAYE regime" in:
       isLoggedInAsASAgent(testArn)
 
@@ -134,7 +246,7 @@ with AgentAuthStubs:
       response.body[String] should include("Postcode is required for subscription requests in UK")
       repository.coll.find().headOption().futureValue shouldBe None
 
-  "return 200 for SA regime" in :
+  "return 200 for SA regime" in:
     isLoggedInAsASAgent(testArn)
 
     givenEs3CallSucceeds(testGroupId)()
@@ -146,7 +258,7 @@ with AgentAuthStubs:
     repository.coll.find().headOption().futureValue.map(_.item.regime) shouldBe Some(SA)
     repository.coll.find().headOption().futureValue.map(_.item.entityType) shouldBe Some(AgentEntityType.SoleTrader)
 
-  "return 200 for CT regime" in :
+  "return 200 for CT regime" in:
     isLoggedInAsASAgent(testArn)
 
     givenEs3CallSucceeds(testGroupId)()

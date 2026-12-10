@@ -36,7 +36,8 @@ object GetRegistrationOrganisation:
 
 case class GetRegistrationResponse(
   isAnIndividual: Boolean,
-  organisation: Option[GetRegistrationOrganisation]
+  organisation: Option[GetRegistrationOrganisation],
+  safeId: String
 )
 
 object GetRegistrationResponse:

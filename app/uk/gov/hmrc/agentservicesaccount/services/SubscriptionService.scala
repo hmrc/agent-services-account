@@ -24,15 +24,20 @@ import org.apache.pekko.Done
 import org.mongodb.scala.MongoException
 import uk.gov.hmrc.agentservicesaccount.utils.RequestAwareLogging
 import play.api.http.Status.CONFLICT
+import play.api.http.Status.INTERNAL_SERVER_ERROR
 import play.api.http.Status.TOO_MANY_REQUESTS
 import play.api.mvc.RequestHeader
 import uk.gov.hmrc.agentmtdidentifiers.model.Arn
+import uk.gov.hmrc.agentmtdidentifiers.model.Utr
 import uk.gov.hmrc.agentservicesaccount.config.AppConfig
 import uk.gov.hmrc.agentservicesaccount.connectors.AgentEpayeRegistrationConnector
-import uk.gov.hmrc.agentservicesaccount.connectors.EnrolmentStoreProxyConnector
 import uk.gov.hmrc.agentservicesaccount.connectors.AgentMappingConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.EnrolmentStoreProxyConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.HipConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.TaxEnrolmentsConnector
 import uk.gov.hmrc.agentservicesaccount.models.CredId
 import uk.gov.hmrc.agentservicesaccount.models.GroupId
+import uk.gov.hmrc.agentservicesaccount.models.EspKnownFact
 import uk.gov.hmrc.agentservicesaccount.models.subscription.*
 import uk.gov.hmrc.agentservicesaccount.models.subscription.CallbackStatus.CallbackFailure
 import uk.gov.hmrc.agentservicesaccount.models.subscription.CallbackStatus.CallbackSuccess
@@ -46,14 +51,15 @@ import uk.gov.hmrc.agentservicesaccount.repositories.SubscriptionWorkItemReposit
 import uk.gov.hmrc.agentservicesaccount.utils.RequestSupport
 import uk.gov.hmrc.http.UpstreamErrorResponse
 import uk.gov.hmrc.mongo.workitem.ProcessingStatus.PermanentlyFailed
-import uk.gov.hmrc.mongo.workitem.WorkItem
 
 @Singleton
 class SubscriptionService @Inject() (
   agentEpayeRegistrationConnector: AgentEpayeRegistrationConnector,
   subscriptionWorkItemRepository: SubscriptionWorkItemRepository,
   enrolmentStoreProxyConnector: EnrolmentStoreProxyConnector,
+  taxEnrolmentsConnector: TaxEnrolmentsConnector,
   agentMappingConnector: AgentMappingConnector,
+  hipConnector: HipConnector,
   subscriptionAuditService: SubscriptionAuditService,
   subscriptionEmailService: SubscriptionEmailService,
   agentEntityTypeService: AgentEntityTypeService,
@@ -109,7 +115,7 @@ extends RequestAwareLogging:
   def startSubscriptionProcess(
     arn: Arn,
     subscriptionRequest: SubscriptionRequest,
-    regime: AgentRegime,
+    regime: AgentRegime & AsyncSubscription,
     adminCredId: CredId,
     groupId: GroupId
   )(using request: RequestHeader): Future[Done] =
@@ -136,6 +142,7 @@ extends RequestAwareLogging:
               adminCredId,
               groupId
             )
+          case _ => Future.failed(UpstreamErrorResponse(s"$regime subscriptions cannot be processed asynchronously", INTERNAL_SERVER_ERROR))
         }
       result <- subscriptionWorkItemRepository
         .pushNew(workItem)
@@ -282,6 +289,78 @@ extends RequestAwareLogging:
         )
     }
   })
+
+  def subscribeSynchronously(
+    arn: Arn,
+    subscriptionRequest: SubscriptionRequest,
+    regime: AgentRegime & SyncSubscription,
+    adminCredId: CredId,
+    groupId: GroupId
+  )(using request: RequestHeader): Future[Done] =
+    for {
+      _ <- checkExistingEnrolments(
+        regime,
+        groupId
+      )
+      utr <- getUtrForArn(arn)
+      safeId <- getSafeIdForUtr(utr)
+      agentReference <- subscribeToRegime(
+        safeId,
+        regime,
+        subscriptionRequest
+      )
+      _ <- createKnownFacts(
+        arn,
+        regime,
+        agentReference
+      )
+      _ <- taxEnrolmentsConnector.allocateAgentEnrolment(
+        arn,
+        regime,
+        groupId,
+        agentReference,
+        adminCredId
+      )
+    } yield Done
+
+  private def getUtrForArn(
+    arn: Arn
+  )(using request: RequestHeader): Future[Utr] = hipConnector.getAgentRecord(arn)
+    .map(_.uniqueTaxReference.getOrElse(throw UpstreamErrorResponse(
+      s"$arn does not have a UTR in the Agent Record, subscription cannot proceed",
+      INTERNAL_SERVER_ERROR
+    )))
+
+  private def getSafeIdForUtr(
+    utr: Utr
+  )(using request: RequestHeader): Future[String] = hipConnector.getRegistration(utr)
+    .map(_.map(_.safeId).getOrElse(throw UpstreamErrorResponse(
+      s"UTR ${utr.value} does not have a SafeId in the Agent Record, subscription cannot proceed",
+      INTERNAL_SERVER_ERROR
+    )))
+
+  private def subscribeToRegime(
+    safeId: String,
+    regime: AgentRegime & SyncSubscription,
+    subscriptionRequest: SubscriptionRequest
+  )(using request: RequestHeader): Future[AgentReference] =
+    (regime, subscriptionRequest) match
+      case (STT, sttRequest: SttSubscriptionRequest) => hipConnector.subscribeToStt(safeId = safeId, subscriptionRequest = sttRequest)
+      case _ => throw UpstreamErrorResponse(s"Unsupported regime $regime for synchronous subscription", INTERNAL_SERVER_ERROR)
+
+  private def createKnownFacts(
+    arn: Arn,
+    regime: AgentRegime,
+    agentReference: AgentReference
+  )(using request: RequestHeader): Future[Done] =
+    regime match
+      case STT =>
+        taxEnrolmentsConnector.createKnownFacts(
+          regime,
+          agentReference,
+          Seq(EspKnownFact("AgentReferenceNumber", arn.value))
+        )
+      case _ => throw UpstreamErrorResponse(s"Unhandled regime $regime for known facts setup", INTERNAL_SERVER_ERROR)
 
 object SubscriptionService:
   enum CallbackHandling:

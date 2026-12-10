@@ -18,6 +18,7 @@ package uk.gov.hmrc.agentservicesaccount.models
 
 import play.api.libs.json.Format
 import play.api.libs.json.Json
+import play.api.libs.json.Json.format
 import play.api.libs.json.OFormat
 
 final case class Enrolment(
@@ -64,8 +65,12 @@ object Es20Response:
 final case class Es8Request(
   userId: String,
   `type`: String,
-  action: String
-)
+  action: Option[String] = None, // Admin action that allows enrolment without known fact verification
+  verifiers: Seq[EspKnownFact] = Seq.empty
+) {
+  if action.isDefined == verifiers.nonEmpty then
+    throw new IllegalArgumentException("Es8Request must have either admin action or verifiers defined, but not both or neither")
+}
 
 object Es8Request:
   given Format[Es8Request] = Json.format[Es8Request]
@@ -73,13 +78,17 @@ object Es8Request:
 case class Identifier(
   key: String,
   value: String
-) {
+):
   override def toString: String = s"${key.toUpperCase}~${value.replace(" ", "")}"
-}
 
-object Identifier {
+object Identifier:
 
-  implicit val format: Format[Identifier] = Json.format[Identifier]
-  implicit val ordering: Ordering[Identifier] = Ordering.by(_.key)
+  given OFormat[Identifier] = Json.format[Identifier]
+  given Ordering[Identifier] = Ordering.by(_.key)
 
-}
+case class KnownFactsRequest(
+  verifiers: Seq[EspKnownFact]
+)
+
+object KnownFactsRequest:
+  given OFormat[KnownFactsRequest] = Json.format[KnownFactsRequest]
