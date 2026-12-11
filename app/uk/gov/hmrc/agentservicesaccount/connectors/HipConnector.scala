@@ -144,7 +144,7 @@ with RequestAwareLogging:
     val url: URL = url"$baseUrl/etmp/RESTAdapter/registration/UTR/${utr.value}"
     httpV2
       .post(url)
-      .setHeader(hipHeaders(originatingSystem = originatingSystemMdtp)*)
+      .setHeader(hipHeaders(originatingSystemMdtp)*)
       .withBody(Json.toJson(GetRegistrationRequest()))
       .execute[HttpResponse]
       .map { response =>
