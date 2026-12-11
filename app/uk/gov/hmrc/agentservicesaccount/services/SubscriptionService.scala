@@ -24,15 +24,20 @@ import org.apache.pekko.Done
 import org.mongodb.scala.MongoException
 import uk.gov.hmrc.agentservicesaccount.utils.RequestAwareLogging
 import play.api.http.Status.CONFLICT
+import play.api.http.Status.INTERNAL_SERVER_ERROR
 import play.api.http.Status.TOO_MANY_REQUESTS
 import play.api.mvc.RequestHeader
 import uk.gov.hmrc.agentmtdidentifiers.model.Arn
+import uk.gov.hmrc.agentmtdidentifiers.model.Utr
 import uk.gov.hmrc.agentservicesaccount.config.AppConfig
 import uk.gov.hmrc.agentservicesaccount.connectors.AgentEpayeRegistrationConnector
-import uk.gov.hmrc.agentservicesaccount.connectors.EnrolmentStoreProxyConnector
 import uk.gov.hmrc.agentservicesaccount.connectors.AgentMappingConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.EnrolmentStoreProxyConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.HipConnector
+import uk.gov.hmrc.agentservicesaccount.connectors.TaxEnrolmentsConnector
 import uk.gov.hmrc.agentservicesaccount.models.CredId
 import uk.gov.hmrc.agentservicesaccount.models.GroupId
+import uk.gov.hmrc.agentservicesaccount.models.EspKnownFact
 import uk.gov.hmrc.agentservicesaccount.models.subscription.*
 import uk.gov.hmrc.agentservicesaccount.models.subscription.CallbackStatus.CallbackFailure
 import uk.gov.hmrc.agentservicesaccount.models.subscription.CallbackStatus.CallbackSuccess
@@ -52,7 +57,9 @@ class SubscriptionService @Inject() (
   agentEpayeRegistrationConnector: AgentEpayeRegistrationConnector,
   subscriptionWorkItemRepository: SubscriptionWorkItemRepository,
   enrolmentStoreProxyConnector: EnrolmentStoreProxyConnector,
+  taxEnrolmentsConnector: TaxEnrolmentsConnector,
   agentMappingConnector: AgentMappingConnector,
+  hipConnector: HipConnector,
   subscriptionAuditService: SubscriptionAuditService,
   subscriptionEmailService: SubscriptionEmailService,
   agentEntityTypeService: AgentEntityTypeService,
@@ -108,7 +115,7 @@ extends RequestAwareLogging:
   def startSubscriptionProcess(
     arn: Arn,
     subscriptionRequest: SubscriptionRequest,
-    regime: AgentRegime,
+    regime: AgentRegime & AsyncSubscription,
     adminCredId: CredId,
     groupId: GroupId
   )(using request: RequestHeader): Future[Done] =
@@ -135,6 +142,7 @@ extends RequestAwareLogging:
               adminCredId,
               groupId
             )
+          case _ => Future.failed(UpstreamErrorResponse(s"$regime subscriptions cannot be processed asynchronously", INTERNAL_SERVER_ERROR))
         }
       result <- subscriptionWorkItemRepository
         .pushNew(workItem)
@@ -231,47 +239,129 @@ extends RequestAwareLogging:
         }
     }
 
+  // Check priority as follows:
+  // 1 - Return status of an in progress work item if the regime supports async subscription
+  // 2 - Return whether the groupId owns the enrolment already
+  // 3 - Return whether there is a mapping present if the regime supports mapping
+  // 4 - Return that there is a failed subscription if the regime supports async subscription and the work item is permanently failed
+  // 5 - Return not subscribed
   def getSubscriptionInfo(
     arn: Arn,
     groupId: GroupId,
     regimes: Seq[AgentRegime]
   )(using requestHeader: RequestHeader): Future[Seq[SubscriptionInfo]] = Future.sequence(regimes.map { regime =>
-    subscriptionWorkItemRepository.findByArnAndRegime(arn, regime).flatMap {
-      case Some(workItem) if workItem.status != PermanentlyFailed =>
-        Future.successful(
-          SubscriptionInfo(
-            regime = regime,
-            subscriptionStatus = SubscriptionStatus.fromProcessingStatus(workItem.status),
-            creationDate = Some(workItem.receivedAt)
-          )
+    for {
+      optWorkItem <- // Any work item for a regime that supports async subscription will be returned here
+        if regime.isInstanceOf[AsyncSubscription] then
+          subscriptionWorkItemRepository.findByArnAndRegime(arn, regime)
+        else Future.successful(None)
+      workItemInProgress = optWorkItem.exists(_.status != PermanentlyFailed)
+      groupIdOwnsEnrolment <- // Only checked if prior check returned nothing
+        if !workItemInProgress then
+          enrolmentStoreProxyConnector.queryEnrolmentsAllocatedToGroup(groupId).map(_.exists(e => e.service == regime.enrolmentKey && e.state == "Activated"))
+        else Future.successful(false)
+      mappingExistsIfSupported <- // Only checked if prior check returned nothing
+        if !workItemInProgress && !groupIdOwnsEnrolment && regime.isInstanceOf[HasMapping] then
+          agentMappingConnector.getMappings(arn, regime).map(_.nonEmpty)
+        else Future.successful(false)
+    } yield optWorkItem match {
+      case Some(workItem) if workItemInProgress =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = SubscriptionStatus.fromProcessingStatus(workItem.status),
+          creationDate = Some(workItem.receivedAt)
         )
-      case optWorkItem =>
-        enrolmentStoreProxyConnector.queryEnrolmentsAllocatedToGroup(groupId).flatMap {
-          case enrolments if enrolments.exists(e => e.service == regime.enrolmentKey && e.state == "Activated") =>
-            Future.successful(
-              SubscriptionInfo(
-                regime = regime,
-                subscriptionStatus = SubscriptionOnAgency
-              )
-            )
-          case _ =>
-            agentMappingConnector.getMappings(arn, regime).map {
-              case mappings if mappings.nonEmpty =>
-                SubscriptionInfo(
-                  regime = regime,
-                  subscriptionStatus = SubscriptionMapped
-                )
-              case _ =>
-                SubscriptionInfo(
-                  regime = regime,
-                  subscriptionStatus =
-                    optWorkItem.fold[SubscriptionStatus](NotSubscribed)(workItem => SubscriptionStatus.fromProcessingStatus(workItem.status)),
-                  creationDate = optWorkItem.map(_.receivedAt)
-                )
-            }
-        }
+      case _ if groupIdOwnsEnrolment =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = SubscriptionOnAgency
+        )
+      case _ if mappingExistsIfSupported =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = SubscriptionMapped
+        )
+      case _ =>
+        SubscriptionInfo(
+          regime = regime,
+          subscriptionStatus = optWorkItem.fold[SubscriptionStatus](NotSubscribed)(workItem => SubscriptionStatus.fromProcessingStatus(workItem.status)),
+          creationDate = optWorkItem.map(_.receivedAt)
+        )
     }
   })
+
+  def subscribeSynchronously(
+    arn: Arn,
+    subscriptionRequest: SubscriptionRequest,
+    regime: AgentRegime & SyncSubscription,
+    adminCredId: CredId,
+    groupId: GroupId
+  )(using request: RequestHeader): Future[Done] =
+    for {
+      // TODO No recovery mechanism for when the subscription fails exists yet, would need to be added per regime. e.g. for STT we would need to recover the sttId and resubscribe on EACD.
+      _ <- checkExistingEnrolments(
+        regime,
+        groupId
+      )
+      utr <- getUtrForArn(arn)
+      safeId <- getSafeIdForUtr(utr)
+      agentReference <- subscribeToRegime(
+        safeId,
+        regime,
+        subscriptionRequest
+      )
+      _ <- createKnownFacts(
+        arn,
+        regime,
+        agentReference
+      )
+      _ <- taxEnrolmentsConnector.allocateAgentEnrolment(
+        arn,
+        regime,
+        groupId,
+        agentReference,
+        adminCredId
+      )
+    } yield Done
+
+  private def getUtrForArn(
+    arn: Arn
+  )(using request: RequestHeader): Future[Utr] = hipConnector.getAgentRecord(arn)
+    .map(_.uniqueTaxReference.getOrElse(throw UpstreamErrorResponse(
+      s"$arn does not have a UTR in the Agent Record, subscription cannot proceed",
+      INTERNAL_SERVER_ERROR
+    )))
+
+  private def getSafeIdForUtr(
+    utr: Utr
+  )(using request: RequestHeader): Future[String] = hipConnector.getRegistration(utr)
+    .map(_.map(_.safeId).getOrElse(throw UpstreamErrorResponse(
+      s"UTR ${utr.value} does not have a SafeId in the Agent Record, subscription cannot proceed",
+      INTERNAL_SERVER_ERROR
+    )))
+
+  private def subscribeToRegime(
+    safeId: String,
+    regime: AgentRegime & SyncSubscription,
+    subscriptionRequest: SubscriptionRequest
+  )(using request: RequestHeader): Future[AgentReference] =
+    (regime, subscriptionRequest) match
+      case (STT, sttRequest: SttSubscriptionRequest) => hipConnector.subscribeToStt(safeId = safeId, subscriptionRequest = sttRequest)
+      case _ => throw UpstreamErrorResponse(s"Unsupported regime $regime for synchronous subscription", INTERNAL_SERVER_ERROR)
+
+  private def createKnownFacts(
+    arn: Arn,
+    regime: AgentRegime,
+    agentReference: AgentReference
+  )(using request: RequestHeader): Future[Done] =
+    regime match
+      case STT =>
+        taxEnrolmentsConnector.createKnownFacts(
+          regime,
+          agentReference,
+          Seq(EspKnownFact("AgentReferenceNumber", arn.value))
+        )
+      case _ => throw UpstreamErrorResponse(s"Unhandled regime $regime for known facts setup", INTERNAL_SERVER_ERROR)
 
 object SubscriptionService:
   enum CallbackHandling:

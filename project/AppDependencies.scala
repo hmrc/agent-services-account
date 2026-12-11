@@ -3,7 +3,7 @@ import sbt.*
 object AppDependencies {
 
   private val playVer: String = "play-30"
-  private val bootstrapVersion: String = "10.8.0"
+  private val bootstrapVersion: String = "10.9.0"
   private val hmrcMongoVersion: String = "2.14.0"
   private val pekkoVer: String = "1.0.3"
   private val openHtmlToPdfVersion: String = "1.1.37"

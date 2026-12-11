@@ -67,7 +67,8 @@ with BeforeAndAfterEach:
       when(desConnector.getRegistration(eqTo(testUtr))(using any[RequestHeader]))
         .thenReturn(Future.successful(Some(GetRegistrationResponse(
           isAnIndividual = true,
-          organisation = None
+          organisation = None,
+          safeId = "testSafeId"
         ))))
 
       service.resolve(testArn).futureValue shouldBe AgentEntityType.SoleTrader
@@ -99,7 +100,8 @@ with BeforeAndAfterEach:
         when(desConnector.getRegistration(eqTo(testUtr))(using any[RequestHeader]))
           .thenReturn(Future.successful(Some(GetRegistrationResponse(
             isAnIndividual = false,
-            organisation = Some(GetRegistrationOrganisation(Some(desOrganisationType)))
+            organisation = Some(GetRegistrationOrganisation(Some(desOrganisationType))),
+            safeId = "testSafeId"
           ))))
         verify(hipConnector, never()).getRegistration(any[Utr])(using any[RequestHeader])
 
@@ -140,7 +142,8 @@ with BeforeAndAfterEach:
         when(hipConnector.getRegistration(eqTo(testUtr))(using any[RequestHeader]))
           .thenReturn(Future.successful(Some(GetRegistrationResponse(
             isAnIndividual = false,
-            organisation = Some(GetRegistrationOrganisation(Some(desOrganisationType)))
+            organisation = Some(GetRegistrationOrganisation(Some(desOrganisationType))),
+            safeId = "testSafeId"
           ))))
         verify(desConnector, never()).getRegistration(any[Utr])(using any[RequestHeader])
 

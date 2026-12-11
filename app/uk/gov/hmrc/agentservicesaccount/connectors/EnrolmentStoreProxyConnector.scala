@@ -140,7 +140,7 @@ class EnrolmentStoreProxyConnector @Inject() (
       .withBody(Json.toJson(Es8Request(
         adminCredId.value,
         "principal",
-        "enrolAndActivate"
+        action = Some("enrolAndActivate")
       )))
       .execute[HttpResponse]
       .map { response =>

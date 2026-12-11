@@ -22,10 +22,17 @@ import org.scalatest.concurrent.Eventually.eventually
 import org.scalatest.concurrent.PatienceConfiguration.Timeout
 import org.scalatest.time.Seconds
 import org.scalatest.time.Span
-import play.api.http.Status.{CREATED, UNPROCESSABLE_ENTITY}
-import uk.gov.hmrc.agentmtdidentifiers.model.{Arn, Utr}
+import play.api.http.Status.CREATED
+import play.api.http.Status.UNPROCESSABLE_ENTITY
+import play.api.libs.json.JsObject
+import play.api.libs.json.Json
+import uk.gov.hmrc.agentmtdidentifiers.model.Arn
+import uk.gov.hmrc.agentmtdidentifiers.model.Utr
+import uk.gov.hmrc.agentservicesaccount.models.subscription.AgentReference
 
 trait HipStubs {
+
+  protected val testSafeId = "XR0000100115180"
 
   def givenHIPGetAgentRecordSuspendedAgent(
     arn: Arn,
@@ -94,10 +101,10 @@ trait HipStubs {
   )
 
   def givenHipGetAgentRecord(
-                              arn: Arn,
-                              utr: Option[Utr],
-                              overseas: Boolean = false
-                            ): StubMapping = stubFor(
+    arn: Arn,
+    utr: Option[Utr],
+    overseas: Boolean = false
+  ): StubMapping = stubFor(
     get(urlEqualTo(s"/etmp/RESTAdapter/generic/agent/subscription/${arn.value}"))
       .willReturn(
         okJson(
@@ -182,7 +189,10 @@ trait HipStubs {
       )
     }
 
-  def givenHipGetRegistrationData(utr: Utr, isIndividual: Boolean): StubMapping = {
+  def givenHipGetRegistrationData(
+    utr: Utr,
+    isIndividual: Boolean
+  ): StubMapping = {
     val registrationDataForOrganisation =
       s"""
          |{
@@ -221,7 +231,7 @@ trait HipStubs {
          |     "isEditable" : false,
          |     "isAnAgent" : true,
          |     "contactDetails" : {},
-         |    "safeId" : "XR0000100115180",
+         |    "safeId" : "$testSafeId",
          |    "agentReferenceNumber" : "PARN0002156",
          |    "individual" : {
          |        "firstName" : "First Name QM",
@@ -277,7 +287,10 @@ trait HipStubs {
     )
   }
 
-  def verifyHipGetRegistrationData(utr: Utr, count: Int = 1): Unit =
+  def verifyHipGetRegistrationData(
+    utr: Utr,
+    count: Int = 1
+  ): Unit =
     eventually(Timeout(Span(5, Seconds))) {
       verify(
         count,
@@ -286,5 +299,36 @@ trait HipStubs {
         )
       )
     }
+
+  private val stcCreateBasePath = "/etmp/RESTAdapter/stc/subscription"
+
+  def givenHipStcCreateSucceeds(
+    safeId: String,
+    stcId: AgentReference,
+    expectedBody: JsObject
+  ): StubMapping = stubFor(
+    post(urlEqualTo(s"$stcCreateBasePath/$safeId"))
+      .withRequestBody(equalToJson(expectedBody.toString))
+      .willReturn(aResponse().withStatus(CREATED).withBody(Json.obj(
+        "success" -> Json.obj(
+          "processingDate" -> "2025-01-10T09:30:47Z",
+          "stcId" -> stcId.value
+        )
+      ).toString))
+  )
+
+  def givenHipStcCreateFails(
+    safeId: String,
+    status: Int
+  ): StubMapping = stubFor(
+    post(urlEqualTo(s"$stcCreateBasePath/$safeId"))
+      .willReturn(aResponse().withStatus(status))
+  )
+
+  def verifyHipStcCreate(safeId: String): Unit = verify(1, postRequestedFor(urlEqualTo(s"$stcCreateBasePath/$safeId")))
+
+  def verifyNoHipStcCreateCalls(): Unit = verify(0, postRequestedFor(urlPathMatching(s"$stcCreateBasePath/.*")))
+
+  def verifyNoHipCalls(): Unit = verify(0, anyRequestedFor(urlPathMatching("/etmp/.*")))
 
 }

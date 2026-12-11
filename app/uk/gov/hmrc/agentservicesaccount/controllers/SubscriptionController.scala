@@ -51,16 +51,24 @@ with RequestAwareLogging:
     request => arn => adminCredId => groupId =>
       given RequestHeader = request
 
-      request.body.asJson.map(_.validate[SubscriptionRequest](using SubscriptionRequest.requestReads(regime))) match {
-        case Some(JsSuccess(request: SubscriptionRequest, _)) =>
+      (request.body.asJson.map(_.validate[SubscriptionRequest](using SubscriptionRequest.requestReads(regime))), regime) match {
+        case (Some(JsSuccess(request: SubscriptionRequest, _)), asyncRegime: AsyncSubscription) =>
           subscriptionService.startSubscriptionProcess(
             arn,
             request,
-            regime,
+            asyncRegime,
             adminCredId,
             groupId
           ).map(_ => Ok)
-        case Some(JsError(errors)) => Future.successful(BadRequest(s"Invalid subscription request, reason: ${formatErrors(errors)}"))
+        case (Some(JsSuccess(request: SubscriptionRequest, _)), syncRegime: SyncSubscription) =>
+          subscriptionService.subscribeSynchronously(
+            arn,
+            request,
+            syncRegime,
+            adminCredId,
+            groupId
+          ).map(_ => Ok)
+        case (Some(JsError(errors)), _) => Future.successful(BadRequest(s"Invalid subscription request, reason: ${formatErrors(errors)}"))
         case _ => Future.successful(BadRequest("Missing subscription request JSON"))
       }
   }

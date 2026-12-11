@@ -38,6 +38,7 @@ object SubscriptionRequest:
       case PAYE => json.validate[PayeSubscriptionRequest]
       case SA => json.validate[SaSubscriptionRequest]
       case CT => json.validate[CtSubscriptionRequest]
+      case STT => json.validate[SttSubscriptionRequest]
     } match {
       case JsSuccess(request: SubscriptionRequest, _) if !request.isAbroad && request.address.postCode.isEmpty =>
         JsError("Postcode is required for subscription requests in UK")
@@ -54,6 +55,7 @@ object SubscriptionRequest:
     case payeRequest: PayeSubscriptionRequest => Json.toJson(payeRequest)
     case saRequest: SaSubscriptionRequest => Json.toJson(saRequest)
     case ctRequest: CtSubscriptionRequest => Json.toJson(ctRequest)
+    case sttRequest: SttSubscriptionRequest => Json.toJson(sttRequest)
   }
 
 case class PayeSubscriptionRequest(
@@ -144,3 +146,51 @@ object CtSubscriptionRequest:
     )(CtSubscriptionRequest.apply)
 
   given OWrites[CtSubscriptionRequest] = Json.writes[CtSubscriptionRequest]
+
+case class SttSubscriptionRequest(
+  agentName: String,
+  contactName: String,
+  phoneNumber: Option[String],
+  emailAddress: Option[String],
+  address: SubscriptionAddress,
+  isWelsh: Boolean
+)
+extends SubscriptionRequest:
+  val isAbroad: Boolean = false
+
+object SttSubscriptionRequest:
+
+  given Reads[SttSubscriptionRequest] =
+    (
+      (__ \ "agentName").read[String] and
+        (__ \ "contactName").read[String] and
+        (__ \ "phoneNumber").readNullable[String] and
+        (__ \ "emailAddress").readNullable[String] and
+        (__ \ "address").read[SubscriptionAddress] and
+        (__ \ "isWelsh").readNullable[Boolean].map(_.getOrElse(false))
+    )(SttSubscriptionRequest.apply)
+
+  given OWrites[SttSubscriptionRequest] = Json.writes[SttSubscriptionRequest]
+
+  val hipWrites: Writes[SttSubscriptionRequest] =
+    (
+      (__ \ "addressLine1").write[String] and
+        (__ \ "addressLine2").write[String] and
+        (__ \ "addressLine3").writeNullable[String] and
+        (__ \ "postcode").writeNullable[String] and
+        (__ \ "countryCode").write[String] and
+        (__ \ "contactName").write[String] and
+        (__ \ "email").writeNullable[String] and
+        (__ \ "telephoneNumber").writeNullable[String]
+    )(request =>
+      (
+        request.address.line1,
+        request.address.line2,
+        request.address.line3,
+        request.address.postCode,
+        "GB",
+        request.contactName,
+        request.emailAddress,
+        request.phoneNumber
+      )
+    )

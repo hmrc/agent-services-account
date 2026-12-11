@@ -78,7 +78,7 @@ extends UnitSpec:
       val model = Es8Request(
         "admin-cred",
         "principal",
-        "enrolAndActivate"
+        action = Some("enrolAndActivate")
       )
       val json: JsValue = Json.toJson(model)
 
