@@ -19,6 +19,7 @@ package uk.gov.hmrc.agentservicesaccount.connectors
 import com.github.tomakehurst.wiremock.client.WireMock.*
 import com.typesafe.config.Config
 import org.apache.pekko.actor.ActorSystem
+import org.scalatest.concurrent.Eventually.eventually
 import play.api.Configuration
 import play.api.mvc.AnyContentAsEmpty
 import play.api.mvc.Request
@@ -155,11 +156,12 @@ with HipStubs {
       givenHIPGetAgentRecordSuspendedAgent(arn)
 
       hipConnector.getAgentRecord(arn).futureValue shouldBe expectedResponse
-      Thread.sleep(500)
 
-      agentDataCache
-        .getFromCache(cacheId = arn.value)
-        .futureValue shouldBe Some(expectedResponse)
+      eventually {
+        agentDataCache
+          .getFromCache(cacheId = arn.value)
+          .futureValue shouldBe Some(expectedResponse)
+      }
     }
 
     "return cached result on second call" in {
