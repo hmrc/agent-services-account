@@ -128,7 +128,16 @@ extends UnitSpec {
       )
     }
 
-    "fail to parse with both sections" in {
+    "parse with reriskStatus only" in {
+      Json.obj("reriskStatus" -> "REQUIRED").as[AgentRecordUpdateRequest] shouldBe
+        ReriskStatusUpdateRequest(UpdateStatus.REQUIRED)
+    }
+
+    "reject invalid reriskStatus" in {
+      Json.obj("reriskStatus" -> "UNKNOWN").validate[AgentRecordUpdateRequest] shouldBe a[JsError]
+    }
+
+    "fail to parse with multiple sections" in {
       val json = Json.obj(
         "amlsDetails" -> Json.obj(
           "supervisoryBody" -> "SRA",
@@ -136,13 +145,14 @@ extends UnitSpec {
         ),
         "agencyDetails" -> Json.obj(
           "agencyName" -> "Test Agency"
-        )
+        ),
+        "reriskStatus" -> "REQUIRED"
       )
       val request = json.validate[AgentRecordUpdateRequest]
       request shouldBe a[JsError]
     }
 
-    "fail to parse with neither section" in {
+    "fail to parse with no sections" in {
       val json = Json.obj()
       val request = json.validate[AgentRecordUpdateRequest]
       request shouldBe a[JsError]
@@ -177,6 +187,8 @@ extends UnitSpec {
       membershipNumber = MembershipNumber("XAML00000123456"),
       evidenceObjectReference = Some(EvidenceObjectReference("f28047ef-33f9-482e-a76a-ec4304de7b62"))
     )
+
+    val reriskStatus = UpdateStatus.REQUIRED
 
     def assertAmlsDetailsSameAsOldRecordInPayload(
       hipAmendPayload: HipAmendPayload,
@@ -214,6 +226,28 @@ extends UnitSpec {
       hipAmendPayload.directorPartnerUpdateStatus shouldBe Some(ACCEPTED)
       hipAmendPayload.acceptNewTermsStatus shouldBe Some(ACCEPTED)
       hipAmendPayload.reriskStatus shouldBe Some(ACCEPTED)
+    }
+
+    def assertMMTARFieldsSetAsAcceptedInPayloadExceptReriskStatus(hipAmendPayload: HipAmendPayload): Unit = {
+      hipAmendPayload.updateDetailsStatus shouldBe Some(ACCEPTED)
+      hipAmendPayload.amlSupervisionUpdateStatus shouldBe Some(ACCEPTED)
+      hipAmendPayload.directorPartnerUpdateStatus shouldBe Some(ACCEPTED)
+      hipAmendPayload.acceptNewTermsStatus shouldBe Some(ACCEPTED)
+    }
+
+    def assertAllFieldsSameAsOldRecordInPayloadExceptMMTARFields(hipAmendPayload: HipAmendPayload, oldRecord: AgentDetailsResponse): Unit = {
+      hipAmendPayload.name shouldBe oldRecord.agencyDetails.flatMap(_.agencyName)
+      hipAmendPayload.addr1 shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).map(_.addressLine1)
+      hipAmendPayload.addr2 shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).flatMap(_.addressLine2)
+      hipAmendPayload.addr3 shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).flatMap(_.addressLine3)
+      hipAmendPayload.addr4 shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).flatMap(_.addressLine4)
+      hipAmendPayload.postcode shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).flatMap(_.postalCode)
+      hipAmendPayload.country shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).map(_.countryCode)
+      hipAmendPayload.email shouldBe oldRecord.agencyDetails.flatMap(_.agencyEmail)
+      hipAmendPayload.phone shouldBe oldRecord.agencyDetails.flatMap(_.agencyTelephone)
+      hipAmendPayload.supervisoryBody shouldBe oldRecord.amlsDetails.map(_.supervisoryBody)
+      hipAmendPayload.membershipNumber shouldBe oldRecord.amlsDetails.map(_.membershipNumber)
+      hipAmendPayload.evidenceObjectReference shouldBe oldRecord.amlsDetails.flatMap(_.evidenceObjectReference)
     }
 
     "return correct HipAmendPayload when passed AmlsUpdateRequest" in:
@@ -278,6 +312,16 @@ extends UnitSpec {
 
       assertAmlsDetailsSameAsOldRecordInPayload(hipAmendPayload, oldRecord)
       assertMMTARFieldsSetAsAcceptedInPayload(hipAmendPayload)
+
+    "return correct HipAmendPayload when passed ReriskStatusUpdateRequest with reriskStatus only updated" in :
+      val reriskStatusUpdateRequest = ReriskStatusUpdateRequest(reriskStatus)
+      val hipAmendPayload = reriskStatusUpdateRequest.toHipAmendPayload(oldRecord)
+
+      hipAmendPayload.reriskStatus shouldBe Some(reriskStatus)
+
+      assertAllFieldsSameAsOldRecordInPayloadExceptMMTARFields(hipAmendPayload, oldRecord)
+      assertMMTARFieldsSetAsAcceptedInPayloadExceptReriskStatus(hipAmendPayload)
+
 
     "should only have None fields in JSON output where old record has None fields" in {
       val request = AmlsUpdateRequest(AmlsDetails(
