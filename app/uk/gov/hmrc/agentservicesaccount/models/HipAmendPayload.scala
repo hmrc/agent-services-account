@@ -64,6 +64,11 @@ case class HipAmendPayload(
     }).getOrElse(payloadWithNameEmailPhone)
   }
 
+  private def withReriskStatusUpdate(reriskStatus: UpdateStatus): HipAmendPayload = {
+    this.copy(
+      reriskStatus = Some(reriskStatus)
+    )
+  }
 }
 
 object HipAmendPayload:
@@ -75,3 +80,4 @@ object HipAmendPayload:
       request match
         case AmlsUpdateRequest(update) => oldRecord.toInitHipAmendPayload.withAmlsDetailsUpdate(update)
         case AgencyDetailsUpdateRequest(update) => oldRecord.toInitHipAmendPayload.withAgencyDetailsUpdate(update)
+        case ReriskStatusUpdateRequest(update) => oldRecord.toInitHipAmendPayload.withReriskStatusUpdate(update.toUpdateStatus)

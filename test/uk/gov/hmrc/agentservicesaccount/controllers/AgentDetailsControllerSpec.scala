@@ -65,6 +65,22 @@ with MockFactory {
       stubBackendAuthComponents
     )(using ec, mockAppConfig)
 
+  "agentRecordUpdate" should {
+    "return a status validation error to the caller if reriskStatus not recognised" in {
+      mockAuth()(Right(enrolmentsWithNoIrSAAgent))
+
+      val result = controller.agentRecordUpdate.apply(
+        FakeRequest(PUT, "/agent-record-update")
+          .withHeaders(HeaderNames.authorisation -> "Some auth token")
+          .withJsonBody(Json.obj("reriskStatus" -> "FUTURE_STATUS"))
+      )
+
+      status(result) shouldBe BAD_REQUEST
+      contentAsString(result) should include("reriskStatus")
+      contentAsString(result) should include("FUTURE_STATUS")
+    }
+  }
+
   "agentVerifyEntity" should {
     "return OK" when {
       "not suspended and a GET request to /agent-record-with-checks" in {

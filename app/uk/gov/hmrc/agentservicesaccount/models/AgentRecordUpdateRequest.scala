@@ -30,13 +30,27 @@ case class AgencyDetailsUpdateRequest(
 )
 extends AgentRecordUpdateRequest
 
+case class ReriskStatusUpdateRequest(
+  reriskStatus: UpstreamReriskStatus
+)
+extends AgentRecordUpdateRequest
+
 object AgentRecordUpdateRequest:
+
+  private val updateReads: Seq[(String, Reads[AgentRecordUpdateRequest])] = Seq(
+    "amlsDetails" -> (__ \ "amlsDetails").read[AmlsDetails].map(AmlsUpdateRequest.apply),
+    "agencyDetails" -> (__ \ "agencyDetails").read[AgencyDetails].map(AgencyDetailsUpdateRequest.apply),
+    "reriskStatus" -> (__ \ "reriskStatus").read[UpstreamReriskStatus].map(ReriskStatusUpdateRequest.apply)
+  )
+
   given Reads[AgentRecordUpdateRequest] = Reads { json =>
-    ((json \ "amlsDetails").validateOpt[AmlsDetails], (json \ "agencyDetails").validateOpt[AgencyDetails]) match {
-      case (JsSuccess(Some(amlsDetails), _), JsSuccess(None, _)) => JsSuccess(AmlsUpdateRequest(amlsDetails))
-      case (JsSuccess(None, _), JsSuccess(Some(agencyDetails), _)) => JsSuccess(AgencyDetailsUpdateRequest(agencyDetails))
-      case (JsSuccess(None, _), JsSuccess(None, _)) => JsError("Invalid update request: neither 'amlsDetails' nor 'agencyDetails' provided")
-      case (JsSuccess(Some(_), _), JsSuccess(Some(_), _)) => JsError("Invalid update request: both 'amlsDetails' and 'agencyDetails' provided")
-      case _ => JsError("Invalid update request: unable to parse 'amlsDetails' or 'agencyDetails'")
+    // Builds a sequence of all fields  present in the json request and their reads
+    val present = updateReads.filter { case (field, _) =>
+      (json \ field).toOption.exists(_ != JsNull)
+    }
+    // Matches against one (and only one) present field and its reads, any other case (no fields, more than one, parsing error) are caught by the wildcard
+    present match {
+      case Seq((_, reads)) => reads.reads(json)
+      case _ => JsError("Invalid update request: exactly one update section must be provided")
     }
   }
