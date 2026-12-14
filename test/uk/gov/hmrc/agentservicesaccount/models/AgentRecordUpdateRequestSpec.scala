@@ -130,11 +130,14 @@ extends UnitSpec {
 
     "parse with reriskStatus only" in {
       Json.obj("reriskStatus" -> "REQUIRED").as[AgentRecordUpdateRequest] shouldBe
-        ReriskStatusUpdateRequest(UpdateStatus.REQUIRED)
+        ReriskStatusUpdateRequest(UpstreamReriskStatus.REQUIRED)
     }
 
     "reject invalid reriskStatus" in {
-      Json.obj("reriskStatus" -> "UNKNOWN").validate[AgentRecordUpdateRequest] shouldBe a[JsError]
+      val error = Json.obj("reriskStatus" -> "UNKNOWN").validate[AgentRecordUpdateRequest].asInstanceOf[JsError]
+      error.errors.head._1 shouldBe (__ \ "reriskStatus")
+      error.toString should include("UNKNOWN")
+      Json.obj("reriskStatus" -> 123).validate[AgentRecordUpdateRequest] shouldBe a[JsError]
     }
 
     "fail to parse with multiple sections" in {
@@ -188,7 +191,7 @@ extends UnitSpec {
       evidenceObjectReference = Some(EvidenceObjectReference("f28047ef-33f9-482e-a76a-ec4304de7b62"))
     )
 
-    val reriskStatus = UpdateStatus.REQUIRED
+    val reriskStatus = UpstreamReriskStatus.REQUIRED
 
     def assertAmlsDetailsSameAsOldRecordInPayload(
       hipAmendPayload: HipAmendPayload,
@@ -317,10 +320,23 @@ extends UnitSpec {
       val reriskStatusUpdateRequest = ReriskStatusUpdateRequest(reriskStatus)
       val hipAmendPayload = reriskStatusUpdateRequest.toHipAmendPayload(oldRecord)
 
-      hipAmendPayload.reriskStatus shouldBe Some(reriskStatus)
+      hipAmendPayload.reriskStatus shouldBe Some(UpdateStatus.REQUIRED)
 
       assertAllFieldsSameAsOldRecordInPayloadExceptMMTARFields(hipAmendPayload, oldRecord)
       assertMMTARFieldsSetAsAcceptedInPayloadExceptReriskStatus(hipAmendPayload)
+
+    "map every request rerisk status to the corresponding HIP status" in {
+      val statuses = Seq(
+        UpstreamReriskStatus.ACCEPTED -> UpdateStatus.ACCEPTED,
+        UpstreamReriskStatus.REJECTED -> UpdateStatus.REJECTED,
+        UpstreamReriskStatus.PENDING -> UpdateStatus.PENDING,
+        UpstreamReriskStatus.REQUIRED -> UpdateStatus.REQUIRED
+      )
+      statuses.foreach { case (requestStatus, hipStatus) =>
+        val request = Json.obj("reriskStatus" -> requestStatus.toString).as[AgentRecordUpdateRequest]
+        request.toHipAmendPayload(oldRecord).reriskStatus shouldBe Some(hipStatus)
+      }
+    }
 
 
     "should only have None fields in JSON output where old record has None fields" in {

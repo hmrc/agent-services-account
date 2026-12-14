@@ -31,15 +31,16 @@ case class AgencyDetailsUpdateRequest(
 extends AgentRecordUpdateRequest
 
 case class ReriskStatusUpdateRequest(
-   reriskStatus: UpdateStatus
+  reriskStatus: UpstreamReriskStatus
 )
-  extends AgentRecordUpdateRequest
+extends AgentRecordUpdateRequest
 
 object AgentRecordUpdateRequest:
+
   private val updateReads: Seq[(String, Reads[AgentRecordUpdateRequest])] = Seq(
     "amlsDetails" -> (__ \ "amlsDetails").read[AmlsDetails].map(AmlsUpdateRequest.apply),
     "agencyDetails" -> (__ \ "agencyDetails").read[AgencyDetails].map(AgencyDetailsUpdateRequest.apply),
-    "reriskStatus" -> (__ \ "reriskStatus").read[UpdateStatus].map(ReriskStatusUpdateRequest.apply)
+    "reriskStatus" -> (__ \ "reriskStatus").read[UpstreamReriskStatus].map(ReriskStatusUpdateRequest.apply)
   )
 
   given Reads[AgentRecordUpdateRequest] = Reads { json =>

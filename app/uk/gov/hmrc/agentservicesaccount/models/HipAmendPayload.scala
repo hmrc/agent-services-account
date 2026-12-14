@@ -80,4 +80,4 @@ object HipAmendPayload:
       request match
         case AmlsUpdateRequest(update) => oldRecord.toInitHipAmendPayload.withAmlsDetailsUpdate(update)
         case AgencyDetailsUpdateRequest(update) => oldRecord.toInitHipAmendPayload.withAgencyDetailsUpdate(update)
-        case ReriskStatusUpdateRequest(update) => oldRecord.toInitHipAmendPayload.withReriskStatusUpdate(update)
+        case ReriskStatusUpdateRequest(update) => oldRecord.toInitHipAmendPayload.withReriskStatusUpdate(update.toUpdateStatus)
