@@ -45,9 +45,7 @@ object AgentRecordUpdateRequest:
 
   given Reads[AgentRecordUpdateRequest] = Reads { json =>
     // Builds a sequence of all fields  present in the json request and their reads
-    val present = updateReads.filter { case (field, _) =>
-      (json \ field).toOption.exists(_ != JsNull)
-    }
+    val present = updateReads.filter { case (field, _) => (json \ field).toOption.exists(_ != JsNull) }
     // Matches against one (and only one) present field and its reads, any other case (no fields, more than one, parsing error) are caught by the wildcard
     present match {
       case Seq((_, reads)) => reads.reads(json)
