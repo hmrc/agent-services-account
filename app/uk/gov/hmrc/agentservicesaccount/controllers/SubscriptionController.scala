@@ -67,7 +67,9 @@ with RequestAwareLogging:
             syncRegime,
             adminCredId,
             groupId
-          ).map(_ => Ok)
+          ).map { agentReference =>
+            Ok(Json.obj("agentCode" -> agentReference.value))
+          }
         case (Some(JsError(errors)), _) => Future.successful(BadRequest(s"Invalid subscription request, reason: ${formatErrors(errors)}"))
         case _ => Future.successful(BadRequest("Missing subscription request JSON"))
       }

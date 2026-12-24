@@ -69,6 +69,7 @@ case class HipAmendPayload(
       reriskStatus = Some(reriskStatus)
     )
   }
+
 }
 
 object HipAmendPayload:

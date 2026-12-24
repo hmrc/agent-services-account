@@ -296,7 +296,7 @@ extends RequestAwareLogging:
     regime: AgentRegime & SyncSubscription,
     adminCredId: CredId,
     groupId: GroupId
-  )(using request: RequestHeader): Future[Done] =
+  )(using request: RequestHeader): Future[AgentReference] =
     for {
       // TODO No recovery mechanism for when the subscription fails exists yet, would need to be added per regime. e.g. for STT we would need to recover the sttId and resubscribe on EACD.
       _ <- checkExistingEnrolments(
@@ -322,7 +322,7 @@ extends RequestAwareLogging:
         agentReference,
         adminCredId
       )
-    } yield Done
+    } yield agentReference
 
   private def getUtrForArn(
     arn: Arn

@@ -238,7 +238,10 @@ extends UnitSpec {
       hipAmendPayload.acceptNewTermsStatus shouldBe Some(ACCEPTED)
     }
 
-    def assertAllFieldsSameAsOldRecordInPayloadExceptMMTARFields(hipAmendPayload: HipAmendPayload, oldRecord: AgentDetailsResponse): Unit = {
+    def assertAllFieldsSameAsOldRecordInPayloadExceptMMTARFields(
+      hipAmendPayload: HipAmendPayload,
+      oldRecord: AgentDetailsResponse
+    ): Unit = {
       hipAmendPayload.name shouldBe oldRecord.agencyDetails.flatMap(_.agencyName)
       hipAmendPayload.addr1 shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).map(_.addressLine1)
       hipAmendPayload.addr2 shouldBe oldRecord.agencyDetails.flatMap(_.agencyAddress).flatMap(_.addressLine2)
@@ -316,7 +319,7 @@ extends UnitSpec {
       assertAmlsDetailsSameAsOldRecordInPayload(hipAmendPayload, oldRecord)
       assertMMTARFieldsSetAsAcceptedInPayload(hipAmendPayload)
 
-    "return correct HipAmendPayload when passed ReriskStatusUpdateRequest with reriskStatus only updated" in :
+    "return correct HipAmendPayload when passed ReriskStatusUpdateRequest with reriskStatus only updated" in:
       val reriskStatusUpdateRequest = ReriskStatusUpdateRequest(reriskStatus)
       val hipAmendPayload = reriskStatusUpdateRequest.toHipAmendPayload(oldRecord)
 
@@ -337,7 +340,6 @@ extends UnitSpec {
         request.toHipAmendPayload(oldRecord).reriskStatus shouldBe Some(hipStatus)
       }
     }
-
 
     "should only have None fields in JSON output where old record has None fields" in {
       val request = AmlsUpdateRequest(AmlsDetails(
